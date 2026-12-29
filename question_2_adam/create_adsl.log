@@ -1,0 +1,141 @@
+
+> library(admiral)
+
+> library(dplyr)
+
+Attaching package: 'dplyr'
+
+The following objects are masked from 'package:stats':
+
+    filter, lag
+
+The following objects are masked from 'package:base':
+
+    intersect, setdiff, setequal, union
+
+
+> library(stringr)
+
+> library(lubridate)
+
+Attaching package: 'lubridate'
+
+The following objects are masked from 'package:base':
+
+    date, intersect, setdiff, union
+
+
+> dm <- convert_blanks_to_na(pharmaversesdtm::dm)
+
+> vs <- convert_blanks_to_na(pharmaversesdtm::vs)
+
+> ex <- convert_blanks_to_na(pharmaversesdtm::ex)
+
+> ds <- convert_blanks_to_na(pharmaversesdtm::ds)
+
+> ae <- convert_blanks_to_na(pharmaversesdtm::ae)
+
+> adsl <- dm %>% select(-DOMAIN)
+
+> adsl <- adsl %>% mutate(AGEGR9 = case_when(AGE < 18 ~ 
++     "<18", AGE <= 50 ~ "18 - 50", AGE > 50 ~ ">50"), AGEGR9N = case_when(AGE < 
++     18 ~ 1, AGE <= 50 ~ 2, AGE > 50 ~ 3), ITTFL = if_else(!is.na(ARM), 
++     "Y", "N"))
+
+> ex_ext <- ex %>% derive_vars_dtm(new_vars_prefix = "EXST", 
++     dtc = EXSTDTC, highest_imputation = "h", time_imputation = "first", 
++     ignore_seconds_flag = TRUE) %>% derive_vars_dtm(new_vars_prefix = "EXEN", 
++     dtc = EXENDTC, highest_imputation = "h", time_imputation = "last", 
++     ignore_seconds_flag = TRUE)
+
+> valid_dose <- exprs((EXDOSE > 0 | (EXDOSE == 0 & str_detect(EXTRT, 
++     "PLACEBO"))))[[1]]
+
+> adsl <- adsl %>% derive_vars_merged(dataset_add = ex_ext, 
++     filter_add = !!valid_dose & !is.na(EXSTDTM), new_vars = exprs(TRTSDTM = EXSTDTM, 
++         TRTSTMF = EXSTTMF), order = exprs(EXSTDTM, EXSEQ), mode = "first", 
++     by_vars = exprs(STUDYID, USUBJID)) %>% derive_vars_merged(dataset_add = ex_ext, 
++     filter_add = !!valid_dose & !is.na(EXENDTM), new_vars = exprs(TRTEDTM = EXENDTM, 
++         TRTETMF = EXENTMF), order = exprs(EXENDTM, EXSEQ), mode = "last", 
++     by_vars = exprs(STUDYID, USUBJID))
+
+> adsl <- adsl %>% derive_vars_extreme_event(by_vars = exprs(STUDYID, 
++     USUBJID), events = list(event(dataset_name = "vs", order = exprs(VSDTC, 
++     VSSEQ), condition = !is.na(convert_dtc_to_dt(VSDTC)) & !(is.na(VSSTRESN) & 
++     is.na(VSSTRESC)), set_values_to = exprs(LSTAVLDT = convert_dtc_to_dt(VSDTC), 
++     seq = VSSEQ)), event(dataset_name = "ae", order = exprs(AESTDTC, 
++     AESEQ), condition = !is.na(convert_dtc_to_dt(AESTDTC)), set_values_to = exprs(LSTAVLDT = convert_dtc_to_dt(AESTDTC), 
++     seq = AESEQ)), event(dataset_name = "ds", order = exprs(DSSTDTC, 
++     DSSEQ), condition = !is.na(convert_dtc_to_dt(DSSTDTC)), set_values_to = exprs(LSTAVLDT = convert_dtc_to_dt(DSSTDTC), 
++     seq = DSSEQ)), event(dataset_name = "adsl", condition = !is.na(TRTEDTM), 
++     set_values_to = exprs(LSTAVLDT = as_date(TRTEDTM), seq = 0))), 
++     source_datasets = list(vs = vs, ae = ae, ds = ds, adsl = adsl), 
++     tmp_event_nr_var = event_nr, order = exprs(LSTAVLDT, seq, 
++         event_nr), mode = "last", new_vars = exprs(LSTAVLDT))
+
+> stopifnot(nrow(adsl) == nrow(dm), !anyDuplicated(adsl$USUBJID))
+
+> print(count(adsl, AGEGR9, AGEGR9N))
+# An admiral dataset
+# A tibble: 2 × 3
+  AGEGR9  AGEGR9N     n
+  <chr>     <dbl> <int>
+1 18 - 50       2     1
+2 >50           3   305
+
+> print(count(adsl, ARM, ITTFL))
+# An admiral dataset
+# A tibble: 4 × 3
+  ARM                  ITTFL     n
+  <chr>                <chr> <int>
+1 Placebo              Y        86
+2 Screen Failure       Y        52
+3 Xanomeline High Dose Y        84
+4 Xanomeline Low Dose  Y        84
+
+> print(count(adsl, TRTSTMF))
+# An admiral dataset
+# A tibble: 2 × 2
+  TRTSTMF     n
+  <chr>   <int>
+1 H         254
+2 <NA>       52
+
+> print(summary(adsl$LSTAVLDT))
+        Min.      1st Qu.       Median         Mean      3rd Qu.         Max. 
+"2012-08-13" "2013-06-03" "2013-10-14" "2013-10-20" "2014-03-12" "2015-03-05" 
+
+> write.csv(adsl, "question_2_adam/adsl.csv", row.names = FALSE, 
++     na = "")
+R version 4.5.3 (2026-03-11 ucrt)
+Platform: x86_64-w64-mingw32/x64
+Running under: Windows 11 x64 (build 26300)
+
+Matrix products: default
+  LAPACK version 3.12.1
+
+locale:
+[1] LC_COLLATE=English_India.utf8  LC_CTYPE=English_India.utf8   
+[3] LC_MONETARY=English_India.utf8 LC_NUMERIC=C                  
+[5] LC_TIME=English_India.utf8    
+
+time zone: Asia/Calcutta
+tzcode source: internal
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+other attached packages:
+[1] lubridate_1.9.4 stringr_1.5.1   dplyr_1.2.1     admiral_1.6.1  
+
+loaded via a namespace (and not attached):
+ [1] vctrs_0.7.4           cli_3.6.5             knitr_1.50           
+ [4] rlang_1.3.0           xfun_0.54             stringi_1.8.7        
+ [7] purrr_1.1.0           generics_0.1.4        glue_1.8.0           
+[10] roxygen2_8.1.2        hms_1.1.3             admiraldev_1.6.1     
+[13] evaluate_1.0.4        tibble_3.3.0          lifecycle_1.0.5      
+[16] compiler_4.5.3        timechange_0.3.0      pkgconfig_2.0.3      
+[19] tidyr_1.3.1           rstudioapi_0.18.0     R6_2.6.1             
+[22] utf8_1.2.6            tidyselect_1.2.1      pillar_1.11.0        
+[25] magrittr_2.0.3        withr_3.0.2           tools_4.5.3          
+[28] pharmaversesdtm_1.6.0 xml2_1.3.8           
